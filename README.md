@@ -1,0 +1,52 @@
+# F20SC Coursework 2: chess game analytics
+
+Python 3 tool that analyses lichess chess game metadata, with a command line interface and (soon) a GUI.
+
+Team: Taha Faisal, Danish Nadeem, Geona Dsouza.
+
+| Part | Owner | Status |
+|---|---|---|
+| 2.1 Data preprocessing | Taha | done (`chess_analytics/preprocessing.py`) |
+| 2.2 Opening popularity | Danish / Geona | to be merged |
+| 2.3 Most improved players | Taha | done (`chess_analytics/improvement.py`) |
+| 2.4 Similarity | Danish / Geona | to do |
+| 2.5 GUI | Danish / Geona | to do |
+
+## Setup
+
+Python 3.10 or newer.
+
+```
+pip install pandas zstandard matplotlib
+```
+
+## Usage
+
+```
+# 2.1 preprocess a raw lichess dump into a CSV
+python cw2.py --raw-data small.pgn.zst --outfile processed/small.csv.gz
+
+# 2.3 top 10 most improved players
+python cw2.py --datafile processed/small.csv.gz --time-control blitz --top10
+
+# GUI (once added)
+python cw2.py
+```
+
+Run `python cw2.py --help` for all options.
+
+## Tests
+
+```
+python -m unittest discover tests
+```
+
+## Data
+
+Raw `.pgn.zst` files and processed CSVs are **not** in the repo (see `.gitignore`); they are shared on OneDrive.
+
+## Docs
+
+* [INTERFACE_NOTES.md](INTERFACE_NOTES.md): how to plug your part into the shared code (start here)
+* [docs/ARCHITECTURE_2.3.md](docs/ARCHITECTURE_2.3.md): design of 2.3
+* [docs/DATA_CLEANING_LOG.md](docs/DATA_CLEANING_LOG.md): cleaning rules and dated log of issues and fixes

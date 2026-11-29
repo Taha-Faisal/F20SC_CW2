@@ -1,0 +1,159 @@
+"""Command line interface used by ``cw2.py``.
+
+Supported invocations (this module):
+
+    cw2.py --raw-data=IN --outfile=OUT
+    cw2.py --datafile=FILE --top10 --time-control=TC
+
+Adding a new analysis
+---------------------
+1. Add its arguments in :func:`build_parser` (put the "which analysis" flag
+   in the ``analysis`` mutually exclusive group).
+2. Write a ``run_<analysis>(args, games) -> int`` function.
+3. Register it in :data:`ANALYSES` keyed by the argparse ``dest`` of the
+   flag.  :func:`main` loads the data file once and dispatches to it.
+
+Exit codes: 0 success, 1 runtime/data error, 2 bad command line usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Callable, Optional, Sequence
+
+import pandas as pd
+
+from .dataset import TIME_CONTROLS, load_games
+from .errors import ChessAppError
+from .improvement import format_improvement_table, most_improved
+from .preprocessing import preprocess
+
+EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
+
+
+class UsageError(Exception):
+    """The command line is malformed (unknown argument, bad combination...)."""
+
+
+class _Parser(argparse.ArgumentParser):
+    """ArgumentParser that raises :class:`UsageError` instead of exiting.
+
+    This lets :func:`main` report every error in one consistent way.
+    """
+
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise UsageError(message)
+
+
+def _time_control(value: str) -> str:
+    """argparse type: case-insensitive time control with a clear error message."""
+    normalised = value.strip().lower()
+    if normalised not in TIME_CONTROLS:
+        raise argparse.ArgumentTypeError(
+            f"invalid time control {value!r} (choose from {', '.join(TIME_CONTROLS)})"
+        )
+    return normalised
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Create the parser for every supported command line option."""
+    parser = _Parser(
+        prog="cw2.py",
+        description="Analyse lichess chess game metadata. Run without arguments for the GUI.",
+        allow_abbrev=False,  # "--top" must not silently mean "--top10"
+    )
+
+    prep = parser.add_argument_group("preprocessing")
+    prep.add_argument("--raw-data", metavar="IN",
+                      help="raw lichess PGN file (.pgn or .pgn.zst) to preprocess")
+    prep.add_argument("--outfile", metavar="OUT",
+                      help="where to save the preprocessed CSV (.csv or .csv.gz)")
+
+    analysis = parser.add_argument_group("analysis")
+    analysis.add_argument("--datafile", metavar="FILE", help="preprocessed data file")
+    analysis.add_argument("--time-control", metavar="TC", type=_time_control,
+                          help=f"one of: {', '.join(TIME_CONTROLS)}")
+    which = analysis.add_mutually_exclusive_group()
+    which.add_argument("--top10", action="store_true",
+                       help="show the 10 most improved players (needs --time-control)")
+    return parser
+
+
+def _validate(args: argparse.Namespace) -> None:
+    """Check option combinations that argparse cannot express."""
+    preprocessing = args.raw_data is not None or args.outfile is not None
+    analysis_flags = [dest for dest in ANALYSES if getattr(args, dest, False)]
+
+    if preprocessing:
+        if args.raw_data is None or args.outfile is None:
+            raise UsageError("--raw-data and --outfile must be used together")
+        if args.datafile is not None or analysis_flags:
+            raise UsageError("preprocessing (--raw-data) cannot be combined with an analysis")
+        return
+
+    if args.datafile is None:
+        raise UsageError("specify --raw-data/--outfile to preprocess, or --datafile with an analysis")
+    if not analysis_flags:
+        raise UsageError("--datafile needs an analysis option, e.g. --top10")
+    if args.top10 and args.time_control is None:
+        raise UsageError("--top10 requires --time-control (bullet, blitz or rapid)")
+
+
+def run_preprocessing(args: argparse.Namespace) -> int:
+    """Handle ``--raw-data=IN --outfile=OUT``."""
+    def report_progress(read: int, kept: int) -> None:
+        print(f"\r  {read:,} games read, {kept:,} kept", end="", file=sys.stderr, flush=True)
+
+    print(f"Preprocessing {args.raw_data} ...", file=sys.stderr)
+    stats = preprocess(args.raw_data, args.outfile, progress_callback=report_progress)
+    print(file=sys.stderr)
+    print(stats.summary())
+    print(f"Preprocessed data saved to {args.outfile}")
+    return EXIT_OK
+
+
+def run_top10(args: argparse.Namespace, games: pd.DataFrame) -> int:
+    """Handle ``--top10 --time-control=TC``."""
+    table = most_improved(games, args.time_control)
+    print(f"Top {len(table)} most improved {args.time_control} players\n")
+    print(format_improvement_table(table))
+    return EXIT_OK
+
+
+#: Analysis flag (argparse dest) -> handler.  Teammates register new analyses here.
+ANALYSES: dict[str, Callable[[argparse.Namespace, pd.DataFrame], int]] = {
+    "top10": run_top10,
+}
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Parse ``argv``, run the requested task and return an exit code.
+
+    Errors are reported on stderr as one clear line; no traceback is shown
+    for expected problems (bad arguments, bad files, bad values).
+    """
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+        _validate(args)
+    except UsageError as exc:
+        print(parser.format_usage(), end="", file=sys.stderr)
+        print(f"cw2.py: error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+    try:
+        if args.raw_data is not None:
+            return run_preprocessing(args)
+        games = load_games(args.datafile)
+        handler = next(ANALYSES[dest] for dest in ANALYSES if getattr(args, dest, False))
+        return handler(args, games)
+    except ChessAppError as exc:
+        print(f"cw2.py: error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print("\ncw2.py: interrupted", file=sys.stderr)
+        return EXIT_ERROR
+    except MemoryError:
+        print("cw2.py: error: not enough memory to process this data file", file=sys.stderr)
+        return EXIT_ERROR
