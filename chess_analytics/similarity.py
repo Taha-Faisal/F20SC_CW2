@@ -6,9 +6,15 @@ and favourite openings when playing with black pieces.
 
 from __future__ import annotations
 
+from typing import Callable
+
 import pandas as pd
 
-from .dataset import TIME_CONTROLS
+from .dataset import (
+    TIME_CONTROLS,
+    player_games,
+    resolve_player_name
+)
 from .errors import InvalidValueError
 
 
@@ -153,3 +159,54 @@ def black_opening_distances(
     ).abs()
 
     return distances
+
+
+def most_similar(
+    games: pd.DataFrame,
+    name: str,
+    metric: Callable[[pd.DataFrame, str], pd.Series],
+    limit: int = 10
+) -> pd.DataFrame:
+    """Return the most similar players using a supplied metric.
+
+    Args:
+        games: DataFrame containing preprocessed chess games.
+        name: Name of the selected player.
+        metric: Function used to calculate similarity distances.
+        limit: Maximum number of players to return.
+
+    Returns:
+        DataFrame containing ranked player names and distances.
+
+    Raises:
+        InvalidValueError: If the selected player does not exist
+            or cannot be compared using the selected metric.
+    """
+    # Find the selected player.
+    target = resolve_player_name(games, name)
+
+    # Convert games into individual player records.
+    rows = player_games(games)
+
+    # Calculate distances using the supplied metric.
+    distances = metric(rows, target)
+
+    # Remove the selected player from the results.
+    distances = distances.drop(index=target, errors="ignore")
+
+    # Convert the distances into a table.
+    results = distances.rename_axis("player").reset_index(
+        name="distance"
+    )
+
+    # Sort players from smallest to largest distance.
+    results = results.sort_values(["distance", "player"])
+
+    # Keep only the requested number of players.
+    results = results.head(limit).reset_index(drop=True)
+
+    # Assign ranking numbers starting from one.
+    results.index = range(1, len(results) + 1)
+    results.index.name = "rank"
+
+    return results
