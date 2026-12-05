@@ -4,6 +4,8 @@ Supported invocations (this module):
 
     cw2.py --raw-data=IN --outfile=OUT
     cw2.py --datafile=FILE --top10 --time-control=TC
+    cw2.py --datafile=FILE --players-similar-to=NAME --time-formats
+    cw2.py --datafile=FILE --players-similar-to=NAME --black-openings
 
 Adding a new analysis
 ---------------------
@@ -28,6 +30,13 @@ from .dataset import TIME_CONTROLS, load_games
 from .errors import ChessAppError
 from .improvement import format_improvement_table, most_improved
 from .preprocessing import preprocess
+
+# Section 2.4: Player similarity imports.
+from .similarity import (
+    most_similar,
+    time_format_distances,
+    black_opening_distances
+)
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 
@@ -74,14 +83,67 @@ def build_parser() -> argparse.ArgumentParser:
     analysis.add_argument("--datafile", metavar="FILE", help="preprocessed data file")
     analysis.add_argument("--time-control", metavar="TC", type=_time_control,
                           help=f"one of: {', '.join(TIME_CONTROLS)}")
+
     which = analysis.add_mutually_exclusive_group()
+
     which.add_argument("--top10", action="store_true",
                        help="show the 10 most improved players (needs --time-control)")
+
+    # Section 2.4: Select the player to compare.
+    which.add_argument(
+        "--players-similar-to",
+        metavar="NAME",
+        help="show the 10 most similar players"
+    )
+
+    # Section 2.4: Select only one similarity metric.
+    metrics = analysis.add_mutually_exclusive_group()
+
+    metrics.add_argument(
+        "--time-formats",
+        action="store_true",
+        help="compare players by time format preferences"
+    )
+
+    metrics.add_argument(
+        "--black-openings",
+        action="store_true",
+        help="compare players by favourite black openings"
+    )
+
     return parser
 
 
 def _validate(args: argparse.Namespace) -> None:
     """Check option combinations that argparse cannot express."""
+
+    # Section 2.4: Validate player similarity arguments.
+    if args.players_similar_to is not None:
+
+        # A player name must be provided.
+        if not args.players_similar_to.strip():
+            raise UsageError(
+                "--players-similar-to requires a player name"
+            )
+
+        # One similarity metric must be selected.
+        if not (args.time_formats or args.black_openings):
+            raise UsageError(
+                "choose --time-formats or --black-openings"
+            )
+
+        # Similarity analysis uses all supported time formats.
+        if args.time_control is not None:
+            raise UsageError(
+                "player similarity cannot use --time-control"
+            )
+
+    # Similarity metrics cannot be used without a selected player.
+    elif args.time_formats or args.black_openings:
+        raise UsageError(
+            "similarity metrics require --players-similar-to"
+        )
+
     preprocessing = args.raw_data is not None or args.outfile is not None
     analysis_flags = [dest for dest in ANALYSES if getattr(args, dest, False)]
 
@@ -121,9 +183,54 @@ def run_top10(args: argparse.Namespace, games: pd.DataFrame) -> int:
     return EXIT_OK
 
 
+# Section 2.4: Player similarity analysis.
+def run_similarity(
+    args: argparse.Namespace,
+    games: pd.DataFrame
+) -> int:
+    """Run the selected player similarity analysis.
+
+    Args:
+        args: Command-line arguments supplied by the user.
+        games: DataFrame containing preprocessed chess games.
+
+    Returns:
+        Exit code indicating successful execution.
+    """
+    # Select the requested similarity metric.
+    if args.time_formats:
+        metric = time_format_distances
+    else:
+        metric = black_opening_distances
+
+    # Calculate and rank the most similar players.
+    table = most_similar(
+        games, args.players_similar_to, metric
+    )
+
+    # Display the results.
+    print(
+        f"Top {len(table)} players similar to "
+        f"{args.players_similar_to}\n"
+    )
+
+    # Handle cases where no matching players are available.
+    if table.empty:
+        print("No matching players found.")
+    else:
+        print(
+            table.to_string(
+                float_format=lambda value: f"{value:.2f}"
+            )
+        )
+
+    return EXIT_OK
+
+
 #: Analysis flag (argparse dest) -> handler.  Teammates register new analyses here.
 ANALYSES: dict[str, Callable[[argparse.Namespace, pd.DataFrame], int]] = {
     "top10": run_top10,
+    "players_similar_to": run_similarity,  # Section 2.4
 }
 
 
