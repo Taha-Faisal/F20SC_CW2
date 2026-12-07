@@ -20,11 +20,12 @@ chess_analytics/
   pgn_reader.py             open_pgn(), iter_game_headers(): streams .pgn / .pgn.zst headers
   preprocessing.py          2.1: preprocess(raw, out, progress_callback) -> PreprocessStats
   dataset.py                preprocessed format + load_games() and helpers   <- start here
-  openings.py               2.2: GameFilter(tc, min_rating, max_rating),
-                                 opening_popularity(games, filter) -> (shares, total),
-                                 draw_popularity(ax, shares, filter, total)
+  openings.py               2.2: opening_popularity(games, GameFilter), draw_popularity(ax, result)
   improvement.py            2.3: most_improved(games, time_control, limit=10)
+  similarity.py             2.4: most_similar(games, name, metric)
   cli.py                    argparse wiring, ANALYSES registry, error reporting
+  gui.py                    2.5: tkinter GUI, started by cw2.py with no arguments
+  gui_support.py            GUI helpers without tkinter: background tasks, rating fields, player search
 docs/
   DATA_CLEANING_LOG.md      cleaning rules + dated log of issues and fixes
 tests/
@@ -59,10 +60,12 @@ list_players(games)                 # sorted names -> GUI drop-down for player n
 list_openings(games)                # sorted openings -> GUI drop-down for openings
 validate_time_control("Blitz")      # -> "blitz", or InvalidValueError
 resolve_player_name(games, "bob")   # exact stored name, or InvalidValueError with suggestions
+GameFilter("blitz", 1500, 1800)     # validated filter (None = unbounded, bounds inclusive)
+select_games(games, game_filter)    # the games that pass it
 TIME_CONTROLS                       # ("bullet", "blitz", "rapid")
 ```
 
-* **2.2 openings (done, `chess_analytics/openings.py`):** build a `GameFilter(time_control, min_rating, max_rating)` (any can be `None` = no restriction; bounds inclusive; raises `InvalidValueError` for a bad time control or min > max). `opening_popularity(games, game_filter)` returns `(shares, total)`: a Series of percentages indexed by opening (most popular first, at least 1%) and the number of matching games (0 = nothing matched). `Unknown` openings count towards the total but are never shown as a bar. For the GUI, draw it with `draw_popularity(ax, shares, game_filter, total)` on a `matplotlib.figure.Figure` inside a `FigureCanvasTkAgg`; `game_filter.describe()` gives a readable summary.
+* **2.2 openings:** filter `games` on `time_control` and `game_rating`, then `games["opening"].value_counts(normalize=True)`.
 * **2.4 similarity:** `player_games(games)` gives per-player time-control counts and black openings (`colour == "black"`) directly via `groupby("player")`.
 * **2.5 GUI:** call `preprocess(raw, out, progress_callback=f)` in a background thread (`f(games_read, games_kept)` fires every 10,000 games), and `most_improved(games, tc)` returns a DataFrame with columns `player, initial_rating, final_rating, improvement, games_played`, which fits straight into a `ttk.Treeview`. Catch `ChessAppError` and show `str(exc)` in a messagebox.
 
@@ -77,9 +80,9 @@ In `chess_analytics/cli.py`:
 
 `main()` loads the data file once, dispatches to your handler, and turns any `ChessAppError` into a one-line error and exit code 1. Usage errors exit with code 2.
 
-## GUI hook
+## GUI
 
-`cw2.py` with no arguments imports `chess_analytics.gui` and calls its `main()`. Until that module exists, it prints a friendly message.
+`cw2.py` with no arguments imports `chess_analytics.gui` and calls its `main()`. To add a new analysis to the GUI, add a tab in `ChessAnalyticsApp.__init__`, run the analysis with `self._start_task(...)` (never directly in a button handler, so the window stays responsive), and show its result in the `on_done` callback. A new 2.4 similarity metric only needs an entry in `gui.SIMILARITY_METRICS`. See [docs/GUI_2.5.md](docs/GUI_2.5.md).
 
 ## Design choices (for the report)
 
