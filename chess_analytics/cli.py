@@ -3,6 +3,7 @@
 Supported invocations (this module):
 
     cw2.py --raw-data=IN --outfile=OUT
+    cw2.py --datafile=FILE --popular-openings [--time-control=TC] [--min-rating=X] [--max-rating=Y]
     cw2.py --datafile=FILE --top10 --time-control=TC
     cw2.py --datafile=FILE --players-similar-to=NAME --time-formats
     cw2.py --datafile=FILE --players-similar-to=NAME --black-openings
@@ -29,6 +30,7 @@ import pandas as pd
 from .dataset import TIME_CONTROLS, load_games
 from .errors import ChessAppError
 from .improvement import format_improvement_table, most_improved
+from .openings import GameFilter, draw_popularity, opening_popularity
 from .preprocessing import preprocess
 
 # Section 2.4: Player similarity imports.
@@ -65,6 +67,16 @@ def _time_control(value: str) -> str:
     return normalised
 
 
+def _rating(value: str) -> int:
+    """argparse type: an integer rating bound (the spec only allows integer bounds)."""
+    try:
+        return int(value.strip())
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid rating {value!r} (expected a whole number, e.g. 1500)"
+        ) from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create the parser for every supported command line option."""
     parser = _Parser(
@@ -84,7 +96,18 @@ def build_parser() -> argparse.ArgumentParser:
     analysis.add_argument("--time-control", metavar="TC", type=_time_control,
                           help=f"one of: {', '.join(TIME_CONTROLS)}")
 
+    # Section 2.2: optional game rating bounds (inclusive).
+    analysis.add_argument("--min-rating", metavar="X", type=_rating,
+                          help="lowest game rating to include (with --popular-openings)")
+    analysis.add_argument("--max-rating", metavar="Y", type=_rating,
+                          help="highest game rating to include (with --popular-openings)")
+
     which = analysis.add_mutually_exclusive_group()
+
+    # Section 2.2: opening popularity bar chart.
+    which.add_argument("--popular-openings", action="store_true",
+                       help="bar chart of openings used in at least 1%% of games "
+                            "(optional --time-control, --min-rating, --max-rating)")
 
     which.add_argument("--top10", action="store_true",
                        help="show the 10 most improved players (needs --time-control)")
@@ -144,6 +167,10 @@ def _validate(args: argparse.Namespace) -> None:
             "similarity metrics require --players-similar-to"
         )
 
+    # Section 2.2: rating bounds only make sense for opening popularity.
+    if (args.min_rating is not None or args.max_rating is not None) and not args.popular_openings:
+        raise UsageError("--min-rating and --max-rating can only be used with --popular-openings")
+
     preprocessing = args.raw_data is not None or args.outfile is not None
     analysis_flags = [dest for dest in ANALYSES if getattr(args, dest, False)]
 
@@ -172,6 +199,37 @@ def run_preprocessing(args: argparse.Namespace) -> int:
     print(file=sys.stderr)
     print(stats.summary())
     print(f"Preprocessed data saved to {args.outfile}")
+    return EXIT_OK
+
+
+def run_popular_openings(args: argparse.Namespace, games: pd.DataFrame) -> int:
+    """Handle ``--popular-openings [--time-control=TC] [--min-rating=X] [--max-rating=Y]``.
+
+    Prints the percentages and then shows the bar chart in a matplotlib window.
+    """
+    game_filter = GameFilter(args.time_control, args.min_rating, args.max_rating)
+    shares, total = opening_popularity(games, game_filter)
+
+    if total == 0:
+        print(f"No games match the selection ({game_filter.describe()}).")
+        return EXIT_OK
+    if shares.empty:
+        print(f"No opening was played in at least 1% of the {total:,} games "
+              f"({game_filter.describe()}).")
+        return EXIT_OK
+
+    print(f"{total:,} games analysed ({game_filter.describe()}); "
+          f"{len(shares)} openings played in at least 1% of them:")
+    for opening, pct in shares.items():
+        print(f"  {opening:<35} {pct:6.2f}%")
+
+    import matplotlib.pyplot as plt  # imported here so other commands start fast
+
+    fig, ax = plt.subplots(figsize=(max(8, 0.45 * len(shares) + 2), 6),
+                           layout="constrained")
+    draw_popularity(ax, shares, game_filter, total)
+    plt.show()
+    plt.close(fig)
     return EXIT_OK
 
 
@@ -229,6 +287,7 @@ def run_similarity(
 
 #: Analysis flag (argparse dest) -> handler.  Teammates register new analyses here.
 ANALYSES: dict[str, Callable[[argparse.Namespace, pd.DataFrame], int]] = {
+    "popular_openings": run_popular_openings,  # Section 2.2
     "top10": run_top10,
     "players_similar_to": run_similarity,  # Section 2.4
 }
