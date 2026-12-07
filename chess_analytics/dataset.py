@@ -32,13 +32,17 @@ list_players(games)           -> sorted list of all player names
 list_openings(games)          -> sorted list of all opening names
 validate_time_control(value)  -> normalised time control or InvalidValueError
 resolve_player_name(games, n) -> the exact name as stored, or InvalidValueError
+GameFilter(tc, min, max)      -> validated time control / game rating filter
+select_games(games, filter)   -> the games that pass a GameFilter
 """
 
 from __future__ import annotations
 
 import difflib
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 import pandas as pd
 
@@ -198,3 +202,57 @@ def resolve_player_name(games: pd.DataFrame, name: str) -> str:
     suggestions = difflib.get_close_matches(name, players, n=3)
     hint = f" Did you mean: {', '.join(suggestions)}?" if suggestions else ""
     raise InvalidValueError(f"Player {name!r} does not appear in the data.{hint}")
+
+
+@dataclass(frozen=True)
+class GameFilter:
+    """Restrictions on which games an analysis looks at (2.2 design, shared).
+
+    ``None`` means "no restriction".  Rating bounds are inclusive and apply to
+    the game rating (average pre-game rating of the two players), so
+    ``GameFilter(min_rating=1500, max_rating=1800)`` keeps
+    1500 <= game_rating <= 1800.
+
+    Raises:
+        InvalidValueError: unknown time control, or min_rating > max_rating.
+    """
+
+    time_control: Optional[str] = None
+    min_rating: Optional[int] = None
+    max_rating: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if self.time_control is not None:
+            # frozen dataclass: assign the normalised value ("Blitz" -> "blitz")
+            object.__setattr__(self, "time_control", validate_time_control(self.time_control))
+        if (self.min_rating is not None and self.max_rating is not None
+                and self.min_rating > self.max_rating):
+            raise InvalidValueError(
+                f"The minimum rating ({self.min_rating}) is greater than "
+                f"the maximum rating ({self.max_rating})."
+            )
+
+    def describe(self) -> str:
+        """Short human-readable summary, e.g. ``"blitz, rating 1500-1800"``."""
+        time_control = self.time_control or "all time controls"
+        if self.min_rating is None and self.max_rating is None:
+            rating = "all ratings"
+        elif self.max_rating is None:
+            rating = f"rating \u2265 {self.min_rating}"
+        elif self.min_rating is None:
+            rating = f"rating \u2264 {self.max_rating}"
+        else:
+            rating = f"rating {self.min_rating}\u2013{self.max_rating}"
+        return f"{time_control}, {rating}"
+
+
+def select_games(games: pd.DataFrame, game_filter: GameFilter) -> pd.DataFrame:
+    """Return the games that pass ``game_filter`` (filter before aggregating)."""
+    mask = pd.Series(True, index=games.index)
+    if game_filter.time_control is not None:
+        mask &= games["time_control"] == game_filter.time_control
+    if game_filter.min_rating is not None:
+        mask &= games["game_rating"] >= game_filter.min_rating
+    if game_filter.max_rating is not None:
+        mask &= games["game_rating"] <= game_filter.max_rating
+    return games[mask]

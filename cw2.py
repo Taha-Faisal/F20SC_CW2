@@ -13,6 +13,11 @@ def run_gui() -> int:
     try:
         from chess_analytics.gui import main as gui_main
     except ModuleNotFoundError as exc:
+        if exc.name in ("tkinter", "_tkinter"):
+            print("cw2.py: the GUI needs tkinter, which this Python installation lacks "
+                  "(python.org installers include it; with Homebrew: brew install python-tk). "
+                  "Run cw2.py --help for CLI usage.", file=sys.stderr)
+            return 1
         if exc.name != "chess_analytics.gui":
             raise
         print("cw2.py: the GUI is not available yet. Run cw2.py --help for CLI usage.",

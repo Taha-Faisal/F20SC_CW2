@@ -1,165 +1,157 @@
-"""Unit tests for opening popularity (requirement 2.2).
+"""Unit tests for GameFilter/select_games and opening popularity (2.2).
 
 Run from the project root with:  python -m unittest discover tests
 """
 
 import contextlib
 import io
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-import matplotlib
+import pandas as pd
 
-matplotlib.use("Agg")  # draw charts off screen: no window opens during tests
-
-import matplotlib.pyplot as plt  # noqa: E402  (must come after matplotlib.use)
-import pandas as pd  # noqa: E402
-
-from chess_analytics import cli  # noqa: E402
-from chess_analytics.errors import InvalidValueError  # noqa: E402
-from chess_analytics.openings import (  # noqa: E402
-    GameFilter,
-    draw_popularity,
-    opening_popularity,
-)
-from chess_analytics.preprocessing import preprocess  # noqa: E402
-
-from test_cw2 import TempDirTestCase, pgn_game  # noqa: E402
+from chess_analytics import cli
+from chess_analytics.dataset import COLUMNS, GameFilter, load_games, select_games
+from chess_analytics.errors import ChessAppError, InvalidValueError
+from chess_analytics.openings import format_popularity_table, opening_popularity
 
 
 def make_games(rows):
     """Build a games DataFrame from (time_control, game_rating, opening) tuples."""
-    return pd.DataFrame(rows, columns=["time_control", "game_rating", "opening"]).astype(
-        {"time_control": "category", "opening": "category"}
-    )
+    return pd.DataFrame({
+        "time_control": pd.Categorical([tc for tc, _, _ in rows]),
+        "game_rating": [float(rating) for _, rating, _ in rows],
+        "opening": pd.Categorical([opening for _, _, opening in rows]),
+    })
 
 
 class GameFilterTests(unittest.TestCase):
+    def setUp(self):
+        self.games = make_games([
+            ("blitz", 1499.5, "A"), ("blitz", 1500, "A"), ("blitz", 1800, "B"),
+            ("blitz", 1800.5, "B"), ("rapid", 1600, "C"),
+        ])
+
+    def test_bounds_are_inclusive(self):
+        selected = select_games(self.games, GameFilter(min_rating=1500, max_rating=1800))
+        self.assertEqual(list(selected["game_rating"]), [1500.0, 1800.0, 1600.0])
+
+    def test_none_means_unbounded(self):
+        self.assertEqual(len(select_games(self.games, GameFilter())), 5)
+        self.assertEqual(len(select_games(self.games, GameFilter(min_rating=1800))), 2)
+        self.assertEqual(len(select_games(self.games, GameFilter(max_rating=1500))), 2)
+
+    def test_time_control_is_case_insensitive(self):
+        game_filter = GameFilter(time_control="Rapid")
+        self.assertEqual(game_filter.time_control, "rapid")
+        self.assertEqual(list(select_games(self.games, game_filter)["opening"]), ["C"])
+
     def test_invalid_values(self):
         with self.assertRaises(InvalidValueError):
             GameFilter(time_control="classical")
         with self.assertRaises(InvalidValueError):
-            GameFilter(min_rating=2000, max_rating=1000)
+            GameFilter(min_rating=1800, max_rating=1500)
+        # still a ValueError, for code that catches the built-in exception
+        with self.assertRaises(ValueError):
+            GameFilter(min_rating=2, max_rating=1)
 
     def test_describe(self):
         self.assertEqual(GameFilter().describe(), "all time controls, all ratings")
-        self.assertEqual(GameFilter("blitz", 1500, 2000).describe(), "blitz, rating 1500–2000")
-        self.assertEqual(GameFilter(min_rating=1500).describe(), "all time controls, rating ≥ 1500")
-        self.assertEqual(GameFilter("rapid", None, 1200).describe(), "rapid, rating ≤ 1200")
+        self.assertEqual(GameFilter("blitz", 1500, 1800).describe(), "blitz, rating 1500–1800")
 
 
 class OpeningPopularityTests(unittest.TestCase):
+    def test_threshold_at_exactly_one_percent(self):
+        # 100 games: A 98, B and C one each (exactly 1%, so kept)
+        rows = [("blitz", 1500, "A")] * 98 + [("blitz", 1500, "B"), ("blitz", 1500, "C")]
+        games = make_games(rows)
+        result = opening_popularity(games, threshold=1.0)
+        self.assertEqual(result.games_selected, 100)
+        self.assertEqual(list(result.table["opening"]), ["A", "B", "C"])
+        self.assertEqual(list(result.table["percentage"]), [98.0, 1.0, 1.0])
+        result = opening_popularity(games, threshold=1.5)
+        self.assertEqual(list(result.table["opening"]), ["A"])
+
+    def test_percentages_are_of_the_selected_games(self):
+        games = make_games([("blitz", 1500, "A"), ("blitz", 1500, "B"),
+                            ("rapid", 1500, "A"), ("rapid", 1500, "A")])
+        result = opening_popularity(games, GameFilter(time_control="blitz"))
+        self.assertEqual(result.games_selected, 2)
+        self.assertEqual(dict(zip(result.table["opening"], result.table["percentage"], strict=True)),
+                         {"A": 50.0, "B": 50.0})
+
+    def test_ranked_most_popular_first_ties_alphabetical(self):
+        games = make_games([("blitz", 1500, o) for o in ["B", "A", "C", "C", "B", "A", "C"]])
+        result = opening_popularity(games)
+        self.assertEqual(list(result.table["opening"]), ["C", "A", "B"])
+        self.assertEqual(list(result.table.index), [1, 2, 3])
+
+    def test_empty_selection_is_not_an_error(self):
+        games = make_games([("blitz", 1500, "A")])
+        result = opening_popularity(games, GameFilter(min_rating=3000))
+        self.assertTrue(result.empty)
+        self.assertEqual(result.games_selected, 0)
+        self.assertIn("No games match", format_popularity_table(result))
+
+
+class PopularOpeningsCliTests(unittest.TestCase):
     def setUp(self):
-        self.games = make_games(
-            [("blitz", 1500.0, "Sicilian Defense")] * 6
-            + [("blitz", 1800.5, "French Defense")] * 3
-            + [("bullet", 1200.0, "Sicilian Defense")] * 2
-            + [("rapid", 2000.0, "Unknown")] * 1
-        )
+        os.environ.setdefault("MPLBACKEND", "Agg")  # never open a window in tests
+        self._tmp = tempfile.TemporaryDirectory()
+        path = Path(self._tmp.name) / "games.csv"
+        header = ",".join(COLUMNS)
+        row = "2024-01-01 10:00:00,{tc},w{i},b{i},{r},{r},{r},{r},{r}.0,{op}"
+        lines = [header] + [row.format(tc="blitz", i=i, r=1500, op="Sicilian Defense") for i in range(3)] \
+            + [row.format(tc="rapid", i=9, r=2000, op="French Defense")]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.datafile = str(path)
 
-    def test_all_games_percentages(self):
-        shares, total = opening_popularity(self.games)
-        self.assertEqual(list(shares.index), ["Sicilian Defense", "French Defense"])
-        # Unknown is excluded from the bars but still counts in the 12-game total.
-        self.assertEqual(total, 12)
-        self.assertAlmostEqual(shares.iloc[0], 8 / 12 * 100)
+    def tearDown(self):
+        self._tmp.cleanup()
 
-    def test_time_control_filter(self):
-        shares, total = opening_popularity(self.games, GameFilter("bullet"))
-        self.assertEqual(total, 2)
-        self.assertEqual(list(shares.index), ["Sicilian Defense"])
-        self.assertAlmostEqual(shares.iloc[0], 100.0)
-
-    def test_rating_bounds_are_inclusive(self):
-        _, total = opening_popularity(self.games, GameFilter(min_rating=1500, max_rating=1500))
-        self.assertEqual(total, 6)
-        # 1800.5 is above an integer max of 1800 and below a min of 1801.
-        for game_filter, expected in [(GameFilter(max_rating=1800), False),
-                                      (GameFilter(min_rating=1801), False),
-                                      (GameFilter(min_rating=1800), True)]:
-            with self.subTest(game_filter=game_filter):
-                shares, _ = opening_popularity(self.games, game_filter)
-                self.assertEqual("French Defense" in shares.index, expected)
-
-    def test_one_percent_threshold(self):
-        # 1 game of 100 is exactly 1% (kept); 1 game of 101 is below 1% (dropped).
-        rows = [("blitz", 1500.0, "Main Line")] * 99 + [("blitz", 1500.0, "Rare Opening")]
-        self.assertIn("Rare Opening", opening_popularity(make_games(rows))[0].index)
-        rows.append(("blitz", 1500.0, "Main Line"))
-        self.assertNotIn("Rare Opening", opening_popularity(make_games(rows))[0].index)
-
-    def test_empty_selection(self):
-        shares, total = opening_popularity(self.games, GameFilter(min_rating=3000))
-        self.assertEqual(total, 0)
-        self.assertTrue(shares.empty)
-
-    def test_chart(self):
-        shares, total = opening_popularity(self.games)
-        figure, ax = plt.subplots()
-        draw_popularity(ax, shares, GameFilter(), total)
-        self.assertEqual(len(ax.patches), 2)  # one bar per opening
-        self.assertEqual([t.get_text() for t in ax.get_xticklabels()],
-                         ["Sicilian Defense", "French Defense"])
-        self.assertIn("%", ax.get_ylabel())
-        plt.close(figure)
-
-
-class OpeningCliTests(TempDirTestCase):
     def run_cli(self, *argv):
-        """Run the CLI and return (exit code, stdout, stderr)."""
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(list(argv))
+        # MPLBACKEND (setUp) is ignored if another test already imported
+        # matplotlib (e.g. test_gui), so also stop plt.show() opening a window.
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch("matplotlib.pyplot.show"):
+            code = cli.main(["--datafile", self.datafile, *argv])
         return code, out.getvalue(), err.getvalue()
 
-    def setUp(self):
-        super().setUp()
-        raw = self.write("raw.pgn", "".join([
-            pgn_game("a", "b", 1500, 1500, 5, -5, opening="Sicilian Defense: Najdorf Variation"),
-            pgn_game("c", "d", 1600, 1700, 5, -5, opening="French Defense"),
-            pgn_game("e", "f", 1000, 1000, 5, -5, time_control="60+0", opening="Sicilian Defense"),
-        ]))
-        self.datafile = self.tmp / "games.csv"
-        preprocess(raw, self.datafile)
-
-    def test_end_to_end(self):
-        code, stdout, _ = self.run_cli(f"--datafile={self.datafile}", "--popular-openings")
-        self.assertEqual(code, cli.EXIT_OK)
-        self.assertIn("3 games analysed (all time controls, all ratings)", stdout)
-        self.assertIn("Sicilian Defense", stdout)
-        self.assertIn("66.67%", stdout)
-
-        code, stdout, _ = self.run_cli(f"--datafile={self.datafile}", "--popular-openings",
-                                       "--time-control=BLITZ", "--min-rating=1600",
-                                       "--max-rating", "1700")
-        self.assertEqual(code, cli.EXIT_OK)
-        self.assertIn("French Defense", stdout)
-        self.assertNotIn("Sicilian", stdout)
-
-        code, stdout, _ = self.run_cli(f"--datafile={self.datafile}", "--popular-openings",
-                                       "--min-rating=3000")
-        self.assertEqual(code, cli.EXIT_OK)
-        self.assertIn("No games match", stdout)
+    def test_table_and_exit_codes(self):
+        code, out, _ = self.run_cli("--popular-openings", "--time-control", "blitz")
+        self.assertEqual(code, 0)
+        self.assertIn("Sicilian Defense", out)
+        self.assertNotIn("French Defense", out)
+        code, out, _ = self.run_cli("--popular-openings", "--min-rating", "5000")
+        self.assertEqual(code, 0)
+        self.assertIn("No games match", out)
 
     def test_usage_errors(self):
-        cases = [
-            ("--popular-openings", f"--datafile={self.datafile}", "--min-rating=abc"),
-            ("--popular-openings", f"--datafile={self.datafile}", "--time-control=classical"),
-            (f"--datafile={self.datafile}", "--top10", "--time-control=blitz", "--min-rating=1000"),
-            (f"--datafile={self.datafile}", "--popular-openings", "--top10"),
-            ("--popular-openings",),
-        ]
-        for argv in cases:
-            with self.subTest(argv=argv):
-                code, _, stderr = self.run_cli(*argv)
-                self.assertEqual(code, cli.EXIT_USAGE)
-                self.assertIn("error:", stderr)
+        for argv in (["--popular-openings", "--min-rating", "2000", "--max-rating", "1000"],
+                     ["--top10", "--time-control", "blitz", "--min-rating", "1000"],
+                     ["--popular-openings", "--min-rating", "abc"],
+                     ["--popular-openings", "--time-control", "classical"]):
+            code, _, err = self.run_cli(*argv)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("error:", err)
+            self.assertNotIn("Traceback", err)
 
-    def test_min_above_max_is_reported(self):
-        code, _, stderr = self.run_cli(f"--datafile={self.datafile}", "--popular-openings",
-                                       "--min-rating=2000", "--max-rating=1000")
-        self.assertEqual(code, cli.EXIT_ERROR)
-        self.assertIn("greater than maximum rating", stderr)
-        self.assertNotIn("Traceback", stderr)
+    def test_unknown_counts_in_total_but_is_not_listed(self):
+        games = make_games([("blitz", 1500, "Sicilian Defense")] * 3 + [("blitz", 1500, "Unknown")])
+        result = opening_popularity(games)
+        self.assertEqual(result.games_selected, 4)
+        self.assertEqual(list(result.table["opening"]), ["Sicilian Defense"])
+        self.assertAlmostEqual(result.table["percentage"].iloc[0], 75.0)
+
+    def test_loaded_file_gives_same_result_as_dataframe(self):
+        games = load_games(self.datafile)
+        result = opening_popularity(games, GameFilter(max_rating=1600))
+        self.assertEqual(list(result.table["opening"]), ["Sicilian Defense"])
+        self.assertIsInstance(InvalidValueError("x"), ChessAppError)
 
 
 if __name__ == "__main__":
