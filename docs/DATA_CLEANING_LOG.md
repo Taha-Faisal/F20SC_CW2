@@ -66,3 +66,12 @@ The output is a CSV with a header row in this column order: `timestamp, time_con
 - **Issue:** the 2.2 `GameFilter` raises a plain `ValueError`, and its time control is case-sensitive while ours isn't. **Resolution (planned):** `InvalidValueError` subclasses both `ChessAppError` and `ValueError`, and one shared time-control parser is used.
 - **Improvement taken from 2.2:** loading only the needed columns (`usecols`) takes 0.29 s against 2.3 s for a full load on `small.csv`. **Planned:** `load_games(path, columns=...)` for every analysis.
 - Full details are in `ARCHITECTURE_2.3.md` section 7.
+
+### 2026-12-08: review and merge of Danish's 2.2 and 2.5 branches
+Merged PR #1 (2.2 opening popularity) and then PR #2 (2.5 GUI) into `main`. With both merged, 62 tests pass on Python 3.12 (with tkinter, including the GUI smoke test under a virtual display) and on 3.13 (no tkinter, so the GUI smoke test is skipped).
+- **Check:** `--popular-openings --time-control blitz --min-rating 1500 --max-rating 1800` on `small.pgn.zst` (548,735 games kept) gives 79,595 games and 29 openings at or above 1%, led by Sicilian Defense at 11.01%. That matches the 2026-11-29 check of the standalone 2.2 code.
+- **Resolved by the merge (planned on 2026-11-29):** 2.2 now uses the shared `load_games()`, so the malformed-CSV message is right. There is one CLI. `InvalidValueError` is also a `ValueError`. The time control is case-insensitive. `GameFilter`/`select_games` now live in `dataset.py`.
+- **Issue (2.2 branch on its own):** `openings.py` imported matplotlib at the top, so every CLI command, `--top10` included, crashed if matplotlib wasn't installed. min > max also exited with code 1 instead of the usage-error code 2. **Resolution:** both were already fixed in the 2.5 commit (a lazy import with a friendly error, and the check moved to `_validate()`), so `main` never shipped the problem for long.
+- **Minor, left as is:** the CLI accepts a negative `--min-rating` (for example `-5`), which acts like no lower bound. The GUI only accepts 0 to 4000.
+- **Not done yet (optional):** `load_games(columns=...)` and `most_improved` using `select_games` (performance only). The 2.5 notes leave these for the 2.1/2.3 owner.
+- **GUI run:** the full flow works on the real file: preprocess (progress updates live, then the file auto-loads), opening chart, most improved table, and both similarity metrics. Screenshots are in the project files under `cw2/gui_screenshots/`.
