@@ -177,6 +177,8 @@ def _validate(args: argparse.Namespace) -> None:
             raise UsageError("--raw-data and --outfile must be used together")
         if args.datafile is not None or analysis_flags:
             raise UsageError("preprocessing (--raw-data) cannot be combined with an analysis")
+        if args.time_control is not None:
+            raise UsageError("--time-control cannot be used with preprocessing")
         return
 
     if args.datafile is None:
