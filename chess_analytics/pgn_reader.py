@@ -90,7 +90,14 @@ def open_pgn(path: str | Path) -> Iterator[BinaryIO]:
         raise DataFileError(f"Cannot open {path}: {exc.strerror or exc}") from exc
 
     try:
-        magic = binary.peek(4)[:4]
+        try:
+            magic = binary.peek(4)[:4]
+        except OSError as exc:
+            raise DataFileError(f"Cannot read {path}: {exc}") from exc
+        if not magic:
+            raise DataFileError(f"Raw data file is empty: {path}")
+        if magic in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
+            raise DataFileError(f"{path} is a ZIP archive; extract the PGN file first.")
         if magic == ZSTD_MAGIC:
             with io.BufferedReader(_zstd_reader(binary), buffer_size=1 << 20) as stream:
                 yield stream
@@ -132,6 +139,9 @@ def iter_game_headers(
         for line in stream:
             if line.startswith(b"["):
                 if not in_headers:
+                    # Only a valid tag can start a new game.
+                    if parse_tag_line(line.decode("utf-8", errors="replace")) is None:
+                        continue
                     if started:
                         yield headers
                     headers, in_headers, started = {}, True, True

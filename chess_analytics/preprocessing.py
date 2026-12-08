@@ -125,7 +125,11 @@ def classify_time_control(time_control: str) -> Optional[str]:
     initial_text, separator, increment_text = time_control.strip().partition("+")
     if not separator:
         raise ValueError(f"bad TimeControl {time_control!r}")
-    duration = int(initial_text) + ESTIMATED_MOVES * int(increment_text)
+    initial = int(initial_text)
+    increment = int(increment_text)
+    if initial < 0 or increment < 0:
+        raise ValueError(f"bad TimeControl {time_control!r}")
+    duration = initial + ESTIMATED_MOVES * increment
     for name, (low, high) in TIME_CONTROL_BOUNDS.items():
         if low <= duration < high:
             return name
@@ -188,7 +192,7 @@ def game_record_from_headers(headers: dict[str, str]) -> GameRecord:
         raise SkipGame("time control not bullet/blitz/rapid")
 
     white, black = headers.get("White"), headers.get("Black")
-    if not white or not black:
+    if not white or not white.strip() or not black or not black.strip():
         raise SkipGame("missing player name")
 
     white_elo = _parse_int(headers, "WhiteElo")
