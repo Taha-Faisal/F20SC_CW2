@@ -20,6 +20,9 @@ chess_analytics/
   pgn_reader.py             open_pgn(), iter_game_headers(): streams .pgn / .pgn.zst headers
   preprocessing.py          2.1: preprocess(raw, out, progress_callback) -> PreprocessStats
   dataset.py                preprocessed format + load_games() and helpers   <- start here
+  openings.py               2.2: GameFilter(tc, min_rating, max_rating),
+                                 opening_popularity(games, filter) -> (shares, total),
+                                 draw_popularity(ax, shares, filter, total)
   improvement.py            2.3: most_improved(games, time_control, limit=10)
   cli.py                    argparse wiring, ANALYSES registry, error reporting
 docs/
@@ -59,7 +62,7 @@ resolve_player_name(games, "bob")   # exact stored name, or InvalidValueError wi
 TIME_CONTROLS                       # ("bullet", "blitz", "rapid")
 ```
 
-* **2.2 openings:** filter `games` on `time_control` and `game_rating`, then `games["opening"].value_counts(normalize=True)`.
+* **2.2 openings (done, `chess_analytics/openings.py`):** build a `GameFilter(time_control, min_rating, max_rating)` (any can be `None` = no restriction; bounds inclusive; raises `InvalidValueError` for a bad time control or min > max). `opening_popularity(games, game_filter)` returns `(shares, total)`: a Series of percentages indexed by opening (most popular first, at least 1%) and the number of matching games (0 = nothing matched). `Unknown` openings count towards the total but are never shown as a bar. For the GUI, draw it with `draw_popularity(ax, shares, game_filter, total)` on a `matplotlib.figure.Figure` inside a `FigureCanvasTkAgg`; `game_filter.describe()` gives a readable summary.
 * **2.4 similarity:** `player_games(games)` gives per-player time-control counts and black openings (`colour == "black"`) directly via `groupby("player")`.
 * **2.5 GUI:** call `preprocess(raw, out, progress_callback=f)` in a background thread (`f(games_read, games_kept)` fires every 10,000 games), and `most_improved(games, tc)` returns a DataFrame with columns `player, initial_rating, final_rating, improvement, games_played`, which fits straight into a `ttk.Treeview`. Catch `ChessAppError` and show `str(exc)` in a messagebox.
 

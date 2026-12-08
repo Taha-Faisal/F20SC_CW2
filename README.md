@@ -7,9 +7,9 @@ Team: Taha Faisal, Danish Nadeem, Geona Dsouza.
 | Part | Owner | Status |
 |---|---|---|
 | 2.1 Data preprocessing | Taha | done (`chess_analytics/preprocessing.py`) |
-| 2.2 Opening popularity | Danish / Geona | to be merged |
+| 2.2 Opening popularity | Danish | done (`chess_analytics/openings.py`) |
 | 2.3 Most improved players | Taha | done (`chess_analytics/improvement.py`) |
-| 2.4 Similarity | Danish / Geona | to do |
+| 2.4 Similarity | Danish / Geona | done (`chess_analytics/similarity.py`) |
 | 2.5 GUI | Danish / Geona | to do |
 
 ## Setup
@@ -25,6 +25,9 @@ pip install pandas zstandard matplotlib
 ```
 # 2.1 preprocess a raw lichess dump into a CSV
 python cw2.py --raw-data small.pgn.zst --outfile processed/small.csv.gz
+
+# 2.2 bar chart of openings used in >= 1% of games (all three filters optional)
+python cw2.py --datafile processed/small.csv.gz --popular-openings --time-control blitz --min-rating 1500 --max-rating 2000
 
 # 2.3 top 10 most improved players
 python cw2.py --datafile processed/small.csv.gz --time-control blitz --top10
