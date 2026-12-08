@@ -3,7 +3,8 @@
 Supported invocations (this module):
 
     cw2.py --raw-data=IN --outfile=OUT
-    cw2.py --datafile=FILE --popular-openings [--time-control=TC] [--min-rating=X] [--max-rating=Y]
+    cw2.py --datafile=FILE --popular-openings [--time-control=TC]
+           [--min-rating=X] [--max-rating=Y]
     cw2.py --datafile=FILE --top10 --time-control=TC
     cw2.py --datafile=FILE --players-similar-to=NAME --time-formats
     cw2.py --datafile=FILE --players-similar-to=NAME --black-openings
@@ -27,10 +28,10 @@ from typing import Callable, Optional, Sequence
 
 import pandas as pd
 
-from .dataset import TIME_CONTROLS, load_games
+from .dataset import TIME_CONTROLS, GameFilter, load_games
 from .errors import ChessAppError
 from .improvement import format_improvement_table, most_improved
-from .openings import GameFilter, draw_popularity, opening_popularity
+from .openings import draw_popularity, format_popularity_table, opening_popularity
 from .preprocessing import preprocess
 
 # Section 2.4: Player similarity imports.
@@ -67,16 +68,6 @@ def _time_control(value: str) -> str:
     return normalised
 
 
-def _rating(value: str) -> int:
-    """argparse type: an integer rating bound (the spec only allows integer bounds)."""
-    try:
-        return int(value.strip())
-    except ValueError:
-        raise argparse.ArgumentTypeError(
-            f"invalid rating {value!r} (expected a whole number, e.g. 1500)"
-        ) from None
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Create the parser for every supported command line option."""
     parser = _Parser(
@@ -96,11 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     analysis.add_argument("--time-control", metavar="TC", type=_time_control,
                           help=f"one of: {', '.join(TIME_CONTROLS)}")
 
-    # Section 2.2: optional game rating bounds (inclusive).
-    analysis.add_argument("--min-rating", metavar="X", type=_rating,
-                          help="lowest game rating to include (with --popular-openings)")
-    analysis.add_argument("--max-rating", metavar="Y", type=_rating,
-                          help="highest game rating to include (with --popular-openings)")
+    # Section 2.2: inclusive game-rating bounds for --popular-openings.
+    analysis.add_argument("--min-rating", metavar="X", type=int,
+                          help="lowest game rating to include (--popular-openings)")
+    analysis.add_argument("--max-rating", metavar="Y", type=int,
+                          help="highest game rating to include (--popular-openings)")
 
     which = analysis.add_mutually_exclusive_group()
 
@@ -140,6 +131,17 @@ def build_parser() -> argparse.ArgumentParser:
 def _validate(args: argparse.Namespace) -> None:
     """Check option combinations that argparse cannot express."""
 
+    # Section 2.2: rating bounds belong to --popular-openings only.
+    if args.min_rating is not None or args.max_rating is not None:
+        if not args.popular_openings:
+            raise UsageError("--min-rating/--max-rating can only be used with --popular-openings")
+        if (args.min_rating is not None and args.max_rating is not None
+                and args.min_rating > args.max_rating):
+            raise UsageError(
+                f"--min-rating ({args.min_rating}) must not be greater than "
+                f"--max-rating ({args.max_rating})"
+            )
+
     # Section 2.4: Validate player similarity arguments.
     if args.players_similar_to is not None:
 
@@ -166,10 +168,6 @@ def _validate(args: argparse.Namespace) -> None:
         raise UsageError(
             "similarity metrics require --players-similar-to"
         )
-
-    # Section 2.2: rating bounds only make sense for opening popularity.
-    if (args.min_rating is not None or args.max_rating is not None) and not args.popular_openings:
-        raise UsageError("--min-rating and --max-rating can only be used with --popular-openings")
 
     preprocessing = args.raw_data is not None or args.outfile is not None
     analysis_flags = [dest for dest in ANALYSES if getattr(args, dest, False)]
@@ -203,33 +201,24 @@ def run_preprocessing(args: argparse.Namespace) -> int:
 
 
 def run_popular_openings(args: argparse.Namespace, games: pd.DataFrame) -> int:
-    """Handle ``--popular-openings [--time-control=TC] [--min-rating=X] [--max-rating=Y]``.
-
-    Prints the percentages and then shows the bar chart in a matplotlib window.
-    """
+    """Handle ``--popular-openings`` (Section 2.2): print the table, show the chart."""
     game_filter = GameFilter(args.time_control, args.min_rating, args.max_rating)
-    shares, total = opening_popularity(games, game_filter)
+    result = opening_popularity(games, game_filter)
+    print(format_popularity_table(result))
+    if result.empty:
+        return EXIT_OK  # nothing to plot; the message above says why
 
-    if total == 0:
-        print(f"No games match the selection ({game_filter.describe()}).")
-        return EXIT_OK
-    if shares.empty:
-        print(f"No opening was played in at least 1% of the {total:,} games "
-              f"({game_filter.describe()}).")
-        return EXIT_OK
-
-    print(f"{total:,} games analysed ({game_filter.describe()}); "
-          f"{len(shares)} openings played in at least 1% of them:")
-    for opening, pct in shares.items():
-        print(f"  {opening:<35} {pct:6.2f}%")
-
-    import matplotlib.pyplot as plt  # imported here so other commands start fast
-
-    fig, ax = plt.subplots(figsize=(max(8, 0.45 * len(shares) + 2), 6),
-                           layout="constrained")
-    draw_popularity(ax, shares, game_filter, total)
+    try:
+        import matplotlib.pyplot as plt  # imported lazily: only this command needs it
+    except ImportError as exc:
+        raise ChessAppError(
+            "matplotlib is needed to draw the chart (install it with: pip install matplotlib)"
+        ) from exc
+    figure, ax = plt.subplots(figsize=(max(8.0, 0.45 * len(result.table) + 2), 6),
+                              layout="constrained")
+    draw_popularity(ax, result)
     plt.show()
-    plt.close(fig)
+    plt.close(figure)
     return EXIT_OK
 
 
