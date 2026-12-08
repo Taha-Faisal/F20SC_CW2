@@ -123,10 +123,20 @@ def _validate(games: pd.DataFrame, path: Path) -> None:
         )
     try:
         games["timestamp"] = pd.to_datetime(games["timestamp"], format=TIMESTAMP_FORMAT)
+        if games["timestamp"].isna().any():
+            raise ValueError("missing timestamp")
+
         for column in _INT_COLUMNS:
-            games[column] = pd.to_numeric(games[column], errors="raise").astype("int64")
+            ratings = pd.to_numeric(games[column], errors="raise")
+            if (ratings.isna().any() or (ratings % 1 != 0).any()
+                    or (ratings < -2**63).any() or (ratings >= 2**63).any()):
+                raise ValueError(f"{column} must contain whole numbers within the integer range")
+            games[column] = ratings.astype("int64")
         games["game_rating"] = pd.to_numeric(games["game_rating"], errors="raise").astype(float)
-    except (ValueError, TypeError) as exc:
+        if (games["game_rating"].isna().any()
+                or games["game_rating"].isin([float("inf"), float("-inf")]).any()):
+            raise ValueError("game ratings must be finite numbers")
+    except (ValueError, TypeError, OverflowError) as exc:
         raise DataFileError(f"{path} contains incorrectly formatted data: {exc}") from exc
 
     bad_controls = set(games["time_control"].astype(str)) - set(TIME_CONTROLS)
@@ -134,8 +144,14 @@ def _validate(games: pd.DataFrame, path: Path) -> None:
         raise DataFileError(
             f"{path} contains unknown time controls: {', '.join(sorted(bad_controls))}"
         )
-    if (games["white"] == "").any() or (games["black"] == "").any():
-        raise DataFileError(f"{path} contains games with an empty player name")
+    for column in ("white", "black"):
+        if games[column].isna().any() or (games[column].str.strip() == "").any():
+            raise DataFileError(f"{path} contains games with an empty player name")
+
+    # Check the average of both pre-game ratings.
+    expected_rating = (games["white_elo"].astype(float) + games["black_elo"]) / 2
+    if (games["game_rating"] != expected_rating).any():
+        raise DataFileError(f"{path} contains incorrect average game ratings")
 
 
 def player_games(games: pd.DataFrame) -> pd.DataFrame:
