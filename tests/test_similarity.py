@@ -88,6 +88,11 @@ class TimeFormatTests(unittest.TestCase):
 
         self.assertAlmostEqual(distances.loc["Charlie"], 0.0)
 
+    def test_unknown_time_format_player(self):
+        """Report a clear error when the target has no time format data."""
+        with self.assertRaisesRegex(InvalidValueError, "no time format data"):
+            time_format_distances(self.rows, "UnknownPlayer")
+
 
 class BlackOpeningTests(unittest.TestCase):
     """Test similarity based on favourite black openings."""
@@ -274,6 +279,29 @@ class SimilarityRankingTests(TempDirTestCase):
             results["games_played"].tolist()[:3], [4, 4, 2]
         )
 
+    def test_invalid_limit(self):
+        """Reject ranking limits that are not positive integers."""
+        for limit in (0, -1, 2.5, "10", True):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(InvalidValueError, "positive integer"):
+                    most_similar(self.games, "Alice", time_format_distances, limit)
+
+    def test_custom_limit(self):
+        """Allow a valid ranking limit smaller than ten."""
+        results = most_similar(self.games, "Alice", time_format_distances, limit=3)
+        self.assertEqual(len(results), 3)
+
+    def test_missing_columns(self):
+        """Report missing required columns before calculating similarity."""
+        games = self.games.drop(columns=["opening"])
+        with self.assertRaisesRegex(InvalidValueError, "Missing game columns: opening"):
+            most_similar(games, "Alice", time_format_distances)
+
+    def test_empty_dataset(self):
+        """Report an empty dataset with a clear error message."""
+        with self.assertRaisesRegex(InvalidValueError, "dataset contains no games"):
+            most_similar(self.games.head(0), "Alice", time_format_distances)
+
 
 
 class SimilarityCliTests(TempDirTestCase):
@@ -361,6 +389,18 @@ class SimilarityCliTests(TempDirTestCase):
         self.assertEqual(code, cli.EXIT_OK)
         self.assertIn("similar to Alice", stdout)
         self.assertNotIn("ALICE", stdout)
+
+    def test_unknown_player_cli(self):
+        """Report an unknown player without displaying a traceback."""
+        code, _, stderr = self.run_cli(
+            f"--datafile={self.datafile}",
+            "--players-similar-to=UnknownPlayer",
+            "--time-formats"
+        )
+
+        self.assertEqual(code, cli.EXIT_ERROR)
+        self.assertIn("does not appear in the data", stderr)
+        self.assertNotIn("Traceback", stderr)
 
 
 class MetricRegistryTests(unittest.TestCase):

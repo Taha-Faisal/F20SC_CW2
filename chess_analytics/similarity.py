@@ -22,6 +22,7 @@ from typing import Callable
 import pandas as pd
 
 from .dataset import (
+    COLUMNS,
     TIME_CONTROLS,
     player_games,
     resolve_player_name
@@ -70,9 +71,18 @@ def time_format_distances(
     Returns:
         Series containing the Euclidean distance for each player.
         Smaller distances indicate greater similarity.
+
+    Raises:
+        InvalidValueError: If the selected player has no time format data.
     """
     # Calculate time format percentages for all players.
     percentages = time_format_percentages(rows)
+
+    # Check whether the selected player has time format data.
+    if target not in percentages.index:
+        raise InvalidValueError(
+            f"Player {target!r} has no time format data."
+        )
 
     # Get the percentages of the selected player.
     target_percentages = percentages.loc[target]
@@ -192,9 +202,25 @@ def most_similar(
         by games played (most first), then by name.
 
     Raises:
-        InvalidValueError: If the selected player does not exist
-            or cannot be compared using the selected metric.
+        InvalidValueError: If the input data or limit is invalid,
+            the selected player does not exist, or the selected
+            player cannot be compared using the metric.
     """
+    # Check that the ranking limit is a positive integer.
+    if type(limit) is not int or limit < 1:
+        raise InvalidValueError(
+            "The number of players to show must be a positive integer."
+        )
+
+    # Check that the dataset contains the required columns and games.
+    missing = [column for column in COLUMNS if column not in games.columns]
+    if missing:
+        raise InvalidValueError(
+            f"Missing game columns: {', '.join(missing)}"
+        )
+    if games.empty:
+        raise InvalidValueError("The dataset contains no games.")
+
     # Find the selected player.
     target = resolve_player_name(games, name)
 
