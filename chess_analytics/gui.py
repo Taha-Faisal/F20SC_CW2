@@ -75,6 +75,8 @@ class ChessAnalyticsApp(ttk.Frame):
         self.games: Optional[pd.DataFrame] = None
         self.players: Optional[PlayerIndex] = None
         self._search_job: Optional[str] = None
+        self._poll_job: Optional[str] = None
+        self._closing = False
         #: buttons disabled while a task runs / until data is loaded
         self._task_buttons: list[ttk.Button] = []
         self._analysis_buttons: list[ttk.Button] = []
@@ -95,7 +97,7 @@ class ChessAnalyticsApp(ttk.Frame):
         self._build_status_bar()
 
         self._refresh_buttons()
-        self.after(POLL_INTERVAL_MS, self._poll_tasks)
+        self._poll_job = self.after(POLL_INTERVAL_MS, self._poll_tasks)
 
     # ------------------------------------------------------------------ layout
 
@@ -304,7 +306,12 @@ class ChessAnalyticsApp(ttk.Frame):
             self._set_idle("Ready.")
             self._show_error(exc)
 
-        self.tasks.start(work, finished, failed, on_progress)
+        # Recover if the background thread cannot be started.
+        try:
+            self.tasks.start(work, finished, failed, on_progress)
+        except Exception as exc:
+            failed(exc)
+            return
         self.status_var.set(description)
         self.busy_bar.grid()
         self.busy_bar.start(12)
@@ -319,10 +326,15 @@ class ChessAnalyticsApp(ttk.Frame):
         self._refresh_buttons()
 
     def _poll_tasks(self) -> None:
+        """Deliver worker results and schedule the next poll while open."""
+        self._poll_job = None
+        if self._closing:
+            return
         try:
             self.tasks.poll()
         finally:
-            self.after(POLL_INTERVAL_MS, self._poll_tasks)
+            if not self._closing:
+                self._poll_job = self.after(POLL_INTERVAL_MS, self._poll_tasks)
 
     def _refresh_buttons(self) -> None:
         """Disable buttons while busy, and analysis buttons until data is loaded."""
@@ -492,12 +504,22 @@ class ChessAnalyticsApp(ttk.Frame):
 
     def _schedule_player_search(self) -> None:
         """Filter the player list shortly after the user stops typing."""
+        if self._closing:
+            return
         if self._search_job is not None:
             self.after_cancel(self._search_job)
-        self._search_job = self.after(SEARCH_DELAY_MS, self._update_player_list)
+        self._search_job = self.after(SEARCH_DELAY_MS, self._run_player_search)
+
+    def _run_player_search(self) -> None:
+        """Run the scheduled search and clear its timer reference."""
+        self._search_job = None
+        self._update_player_list()
 
     def _update_player_list(self) -> None:
-        self._search_job = None
+        # An immediate refresh replaces any pending search.
+        if self._search_job is not None:
+            self.after_cancel(self._search_job)
+            self._search_job = None
         selection = self.player_list.curselection()
         chosen = str(self.player_list.get(selection[0])) if selection else None
         self.player_list.delete(0, "end")
@@ -562,6 +584,16 @@ class ChessAnalyticsApp(ttk.Frame):
         if self.games is None:
             self._show_error(InvalidValueError("Open a preprocessed data file first."))
         return self.games
+
+    def destroy(self) -> None:
+        """Cancel pending callbacks before destroying the window's contents."""
+        self._closing = True
+        for job in (self._poll_job, self._search_job):
+            if job is not None:
+                self.after_cancel(job)
+        self._poll_job = self._search_job = None
+        self.busy_bar.stop()
+        super().destroy()
 
     def confirm_close(self) -> None:
         """Window close button: warn if a task is still running."""

@@ -88,7 +88,12 @@ class BackgroundTasks:
             else:
                 post("done", result)
 
-        threading.Thread(target=run, name="cw2-background-task", daemon=True).start()
+        try:
+            threading.Thread(target=run, name="cw2-background-task", daemon=True).start()
+        except Exception:
+            # A failed thread start must not leave the application busy.
+            self._busy.clear()
+            raise
 
     def poll(self) -> None:
         """Deliver queued events to their callbacks (call from the GUI thread)."""
@@ -117,9 +122,12 @@ def parse_rating(text: str, what: str = "rating") -> Optional[int]:
     text = text.strip()
     if not text:
         return None
-    if not text.isdigit():
+    if not text.isdecimal():
         raise InvalidValueError(f"The {what} must be a whole number, not {text!r}.")
-    value = int(text)
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise InvalidValueError(f"The {what} must be at most {MAX_RATING}.") from exc
     if value > MAX_RATING:
         raise InvalidValueError(f"The {what} must be at most {MAX_RATING}.")
     return value
@@ -127,7 +135,7 @@ def parse_rating(text: str, what: str = "rating") -> Optional[int]:
 
 def is_partial_rating(text: str) -> bool:
     """Keystroke validation for rating fields: only digits, at most 4 of them."""
-    return text == "" or (text.isdigit() and len(text) <= len(str(MAX_RATING)))
+    return text == "" or (text.isdecimal() and len(text) <= len(str(MAX_RATING)))
 
 
 class PlayerIndex:
