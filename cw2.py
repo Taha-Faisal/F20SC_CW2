@@ -9,7 +9,7 @@ import sys
 
 
 def run_gui() -> int:
-    """Start the GUI (owned by a teammate; wired in once ``chess_analytics.gui`` exists)."""
+    """Start the tkinter GUI, or explain why it cannot start."""
     try:
         from chess_analytics.gui import main as gui_main
     except ModuleNotFoundError as exc:
@@ -18,11 +18,7 @@ def run_gui() -> int:
                   "(python.org installers include it; with Homebrew: brew install python-tk). "
                   "Run cw2.py --help for CLI usage.", file=sys.stderr)
             return 1
-        if exc.name != "chess_analytics.gui":
-            raise
-        print("cw2.py: the GUI is not available yet. Run cw2.py --help for CLI usage.",
-              file=sys.stderr)
-        return 1
+        raise
     return gui_main()
 
 

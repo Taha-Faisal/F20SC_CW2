@@ -20,6 +20,8 @@ from chess_analytics.similarity import (
     black_opening_preferences,
     black_opening_distances,
     most_similar,
+    METRICS,
+    SimilarityMetric,
 )
 
 from test_cw2 import TempDirTestCase, pgn_game
@@ -248,6 +250,31 @@ class SimilarityRankingTests(TempDirTestCase):
         self.assertEqual(len(results), 10)
         self.assertNotIn("Alice", results["player"].tolist())
 
+    def test_ties_ordered_by_games_played(self):
+        """Among equal distances, players with more games rank first."""
+        games = self.games
+        extra = self.write("extra.pgn", "".join(
+            pgn_game("player11", "player10", 1500, 1500, 0, 0)
+            for _ in range(3)
+        ) + pgn_game("Alice", "player05", 1500, 1500, 0, 0))
+        preprocess(extra, self.tmp / "extra.csv")
+        games = pd.concat(
+            [games, load_games(self.tmp / "extra.csv")], ignore_index=True
+        )
+
+        results = most_similar(games, "Alice", time_format_distances)
+
+        # Everyone plays only blitz, so every distance is 0.00.
+        self.assertTrue((results["distance"] == 0).all())
+        self.assertEqual(
+            results["player"].tolist()[:3],
+            ["player10", "player11", "player05"]
+        )
+        self.assertEqual(
+            results["games_played"].tolist()[:3], [4, 4, 2]
+        )
+
+
 
 class SimilarityCliTests(TempDirTestCase):
     """Test both required player similarity commands."""
@@ -322,6 +349,50 @@ class SimilarityCliTests(TempDirTestCase):
         )
 
         self.assertEqual(code, cli.EXIT_USAGE)
+
+    def test_heading_uses_stored_name(self):
+        """The CLI shows the player's name as stored, not as typed."""
+        code, stdout, _ = self.run_cli(
+            f"--datafile={self.datafile}",
+            "--players-similar-to=ALICE",
+            "--time-formats"
+        )
+
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertIn("similar to Alice", stdout)
+        self.assertNotIn("ALICE", stdout)
+
+
+class MetricRegistryTests(unittest.TestCase):
+    """The CLI and GUI both take their metric choices from METRICS."""
+
+    def test_every_metric_has_a_cli_flag(self):
+        """Each registered metric becomes a --<key> flag."""
+        parser = cli.build_parser()
+        for key in METRICS:
+            args = parser.parse_args(
+                ["--datafile=x", "--players-similar-to=A", f"--{key}"]
+            )
+            self.assertEqual(args.similarity_metric, key)
+
+    def test_new_metric_needs_no_other_change(self):
+        """A metric added to METRICS is offered by the CLI automatically."""
+        def same_distance(rows, target):
+            """Every player is equally similar."""
+            return pd.Series(0.0, index=rows["player"].unique())
+
+        extra = SimilarityMetric(
+            key="test-metric", label="Test", help="test",
+            explanation="test", distances=same_distance,
+        )
+        METRICS[extra.key] = extra
+        try:
+            args = cli.build_parser().parse_args(
+                ["--datafile=x", "--players-similar-to=A", "--test-metric"]
+            )
+            self.assertEqual(args.similarity_metric, "test-metric")
+        finally:
+            del METRICS[extra.key]
 
 
 if __name__ == "__main__":

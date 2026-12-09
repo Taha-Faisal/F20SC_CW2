@@ -2,10 +2,21 @@
 
 Compares players based on their time format preferences
 and favourite openings when playing with black pieces.
+
+Modular design
+--------------
+A similarity metric is any function ``metric(rows, target) -> Series``
+that returns one distance per player (smaller means more similar).
+:func:`most_similar` does the ranking for every metric, and
+:data:`METRICS` is the single list of metrics offered to the user: the CLI
+creates one ``--<key>`` flag per entry and the GUI one radio button per
+entry. Adding a metric therefore means writing its function and adding one
+:class:`SimilarityMetric` to :data:`METRICS`; no other code changes.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Callable
 
 import pandas as pd
@@ -176,7 +187,9 @@ def most_similar(
         limit: Maximum number of players to return.
 
     Returns:
-        DataFrame containing ranked player names and distances.
+        DataFrame indexed by rank (1..n) with the columns ``player``,
+        ``distance`` and ``games_played``. Equal distances are ordered
+        by games played (most first), then by name.
 
     Raises:
         InvalidValueError: If the selected player does not exist
@@ -199,8 +212,20 @@ def most_similar(
         name="distance"
     )
 
-    # Sort players from smallest to largest distance.
-    results = results.sort_values(["distance", "player"])
+    # Add how many games each player has in the data. Many players in the
+    # sampled lichess files have only one or two games, so several players
+    # can share the same distance (often 0.00). Among equal distances, the
+    # player with more games is the more reliable match, so they rank first.
+    games_played = rows.groupby("player").size()
+    results["games_played"] = (
+        results["player"].map(games_played).fillna(0).astype(int)
+    )
+
+    # Sort by distance, then most games first, then name (repeatable order).
+    results = results.sort_values(
+        ["distance", "games_played", "player"],
+        ascending=[True, False, True]
+    )
 
     # Keep only the requested number of players.
     results = results.head(limit).reset_index(drop=True)
@@ -210,3 +235,80 @@ def most_similar(
     results.index.name = "rank"
 
     return results
+
+def format_similarity_table(table: pd.DataFrame) -> str:
+    """Render the result of :func:`most_similar` as an aligned text table.
+
+    Uses the same layout as the CLI's other result tables.
+    """
+    headings = ("Rank", "Player", "Distance", "Games")
+    body = [
+        (str(rank), str(row.player), f"{row.distance:.2f}",
+         str(row.games_played))
+        for rank, row in table.iterrows()
+    ]
+    widths = [
+        max(len(cells[i]) for cells in [headings, *body])
+        for i in range(len(headings))
+    ]
+
+    # Player name left aligned, everything else right aligned.
+    def render(cells: tuple[str, ...]) -> str:
+        return "  ".join(
+            cell.ljust(width) if i == 1 else cell.rjust(width)
+            for i, (cell, width) in enumerate(zip(cells, widths))
+        )
+
+    separator = "  ".join("-" * width for width in widths)
+    return "\n".join([render(headings), separator, *map(render, body)])
+
+
+@dataclass(frozen=True)
+class SimilarityMetric:
+    """One similarity metric as offered in the CLI and the GUI.
+
+    Attributes:
+        key: CLI flag without the leading dashes, e.g. ``time-formats``.
+        label: Short name shown next to the GUI radio button.
+        help: One-line description for ``cw2.py --help``.
+        explanation: Shown under the results; ``{player}`` is replaced by
+            the selected player's name.
+        distances: The metric function, ``metric(rows, target) -> Series``.
+    """
+
+    key: str
+    label: str
+    help: str
+    explanation: str
+    distances: Callable[[pd.DataFrame, str], pd.Series]
+
+
+#: Every similarity metric, keyed by its CLI flag name. The CLI and the GUI
+#: both build their choices from this, so a new metric is added here only.
+METRICS: dict[str, SimilarityMetric] = {
+    metric.key: metric
+    for metric in (
+        SimilarityMetric(
+            key="time-formats",
+            label="Time format preferences (bullet / blitz / rapid mix)",
+            help="compare players by time format preferences",
+            explanation=(
+                "Players with the most similar mix of bullet, blitz and "
+                "rapid games to {player}. Distance in percentage points "
+                "(0 = identical); ties are ordered by games played."
+            ),
+            distances=time_format_distances,
+        ),
+        SimilarityMetric(
+            key="black-openings",
+            label="Favourite opening as black",
+            help="compare players by favourite black openings",
+            explanation=(
+                "Players whose favourite opening as black is the same as "
+                "{player}'s. Distance = difference in how often they play "
+                "it (percentage points); ties are ordered by games played."
+            ),
+            distances=black_opening_distances,
+        ),
+    )
+}

@@ -42,7 +42,7 @@ from .gui_support import (
 from .improvement import IMPROVEMENT_COLUMNS, most_improved
 from .openings import OpeningPopularity, draw_popularity, opening_popularity
 from .preprocessing import PreprocessStats, preprocess
-from .similarity import black_opening_distances, most_similar, time_format_distances
+from .similarity import METRICS, SimilarityMetric, most_similar
 
 APP_TITLE = "Chess Analytics — F20SC Coursework 2"
 
@@ -55,11 +55,10 @@ POLL_INTERVAL_MS = 100
 #: Delay (ms) after the last keystroke before the player list is filtered.
 SEARCH_DELAY_MS = 250
 
-#: Similarity metrics offered in the GUI: label -> metric function (2.4).
-#: Adding a metric here is all the GUI needs, thanks to most_similar().
-SIMILARITY_METRICS: dict[str, Callable[[pd.DataFrame, str], pd.Series]] = {
-    "Time format preferences (bullet / blitz / rapid mix)": time_format_distances,
-    "Favourite opening as black": black_opening_distances,
+#: Similarity metrics offered in the GUI: radio-button label -> metric (2.4).
+#: Built from similarity.METRICS, so a new metric appears here automatically.
+SIMILARITY_METRICS: dict[str, SimilarityMetric] = {
+    metric.label: metric for metric in METRICS.values()
 }
 
 RAW_FILE_TYPES = [("Lichess PGN files", "*.pgn *.zst"), ("All files", "*")]
@@ -277,7 +276,8 @@ class ChessAnalyticsApp(ttk.Frame):
         self.selected_player_var = tk.StringVar(value="Selected player: none")
         ttk.Label(run_row, textvariable=self.selected_player_var).grid(row=0, column=1, padx=10)
 
-        columns = {"rank": ("Rank", 50), "player": ("Player", 240), "distance": ("Distance", 140)}
+        columns = {"rank": ("Rank", 50), "player": ("Player", 240), "distance": ("Distance", 110),
+                   "games_played": ("Games", 70)}
         frame, self.similar_tree = _table(right, columns)
         frame.grid(row=2, column=0, sticky="nsew")
         self.similar_caption_var = tk.StringVar()
@@ -544,20 +544,17 @@ class ChessAnalyticsApp(ttk.Frame):
         metric = SIMILARITY_METRICS[metric_label]
 
         def done(table: pd.DataFrame) -> None:
-            rows = [(rank, row.player, f"{row.distance:.2f}") for rank, row in table.iterrows()]
+            rows = [(rank, row.player, f"{row.distance:.2f}", row.games_played)
+                    for rank, row in table.iterrows()]
             _fill_table(self.similar_tree, rows)
             if table.empty:
                 caption = f"No other player can be compared with {player} by this metric."
-            elif metric is black_opening_distances:
-                caption = (f"Players whose favourite opening as black is the same as {player}'s. "
-                           "Distance = difference in how often they play it (percentage points).")
             else:
-                caption = (f"Players with the most similar mix of bullet, blitz and rapid games "
-                           f"to {player}. Distance in percentage points (0 = identical).")
+                caption = metric.explanation.format(player=player)
             self.similar_caption_var.set(caption)
 
         self._start_task(f"Finding players similar to {player}…",
-                         lambda _report: most_similar(games, player, metric), done)
+                         lambda _report: most_similar(games, player, metric.distances), done)
 
     # ------------------------------------------------------------ helpers
 
