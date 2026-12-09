@@ -11,7 +11,7 @@ Team: Taha Faisal, Danish Nadeem, Geona Dsouza.
 | 2.3 Most improved players | Taha | done (`chess_analytics/improvement.py`) |
 | 2.4 Similarity | Geona | done (`chess_analytics/similarity.py`) |
 | 2.5 GUI | Danish | done (`chess_analytics/gui.py`, `gui_support.py`) |
-| 2.6 Error handling | Geona | done (`errors.py`, validation in `dataset.py`, `pgn_reader.py`, `preprocessing.py`, `cli.py`) |
+| 2.6 Error handling | Geona | done (`errors.py`, validation and recovery in `dataset.py`, `pgn_reader.py`, `preprocessing.py`, `cli.py`, `similarity.py`, `gui.py` and `gui_support.py`) |
 
 ## Setup
 
