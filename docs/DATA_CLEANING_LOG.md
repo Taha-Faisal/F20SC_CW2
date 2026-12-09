@@ -66,3 +66,9 @@ The output is a CSV with a header row in this column order: `timestamp, time_con
 - **Issue:** the 2.2 `GameFilter` raises a plain `ValueError`, and its time control is case-sensitive while ours isn't. **Resolution (planned):** `InvalidValueError` subclasses both `ChessAppError` and `ValueError`, and one shared time-control parser is used.
 - **Improvement taken from 2.2:** loading only the needed columns (`usecols`) takes 0.29 s against 2.3 s for a full load on `small.csv`. **Planned:** `load_games(path, columns=...)` for every analysis.
 - Full details are in `ARCHITECTURE_2.3.md` section 7.
+
+### 2026-12-09: final check against the brief (2.4 similarity)
+- **Issue:** on `small.pgn.zst` about half of the 497,613 players (259,461) have only one game. Time-format similarity then puts many players at distance 0.00, and the top 10 was decided alphabetically, so it was all one-game players. **Fix:** equal distances are now ordered by games played (most first), then by name, and the result shows a `games_played` column in the CLI and the GUI. A one-game player can still appear, but only after players with the same distance and more games.
+- **Issue:** the CLI chose the similarity metric with an if/else, and the GUI kept its own list of metrics. **Fix:** one `METRICS` registry in `similarity.py`; the CLI creates a `--<key>` flag per metric and the GUI a radio button per metric, so a new metric is added in one place.
+- **Issue:** the similarity heading printed the name as typed (`PLAYER4`) rather than as stored. **Fix:** the CLI resolves the name first, and prints the same aligned table layout as the other analyses.
+- Checked: 86 tests pass on Python 3.12 (with the GUI under a virtual display) and all four CLI analyses run on `small.pgn.zst`.

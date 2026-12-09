@@ -9,15 +9,16 @@ Team: Taha Faisal, Danish Nadeem, Geona Dsouza.
 | 2.1 Data preprocessing | Taha | done (`chess_analytics/preprocessing.py`) |
 | 2.2 Opening popularity | Danish | done (`chess_analytics/openings.py`) |
 | 2.3 Most improved players | Taha | done (`chess_analytics/improvement.py`) |
-| 2.4 Similarity | Danish / Geona | done (`chess_analytics/similarity.py`) |
+| 2.4 Similarity | Geona | done (`chess_analytics/similarity.py`) |
 | 2.5 GUI | Danish | done (`chess_analytics/gui.py`, `gui_support.py`) |
+| 2.6 Error handling | Geona | done (`errors.py`, validation in `dataset.py`, `pgn_reader.py`, `preprocessing.py`, `cli.py`) |
 
 ## Setup
 
-Python 3.10 or newer.
+Python 3.10 or newer. The GUI needs tkinter, which is included with the python.org installers.
 
 ```
-pip install pandas zstandard matplotlib
+pip install -r requirements.txt
 ```
 
 ## Usage
@@ -31,6 +32,10 @@ python cw2.py --datafile processed/small.csv.gz --popular-openings --time-contro
 
 # 2.3 top 10 most improved players
 python cw2.py --datafile processed/small.csv.gz --time-control blitz --top10
+
+# 2.4 the 10 players most similar to a player (choose one metric)
+python cw2.py --datafile processed/small.csv.gz --players-similar-to NAME --time-formats
+python cw2.py --datafile processed/small.csv.gz --players-similar-to NAME --black-openings
 
 # GUI
 python cw2.py

@@ -31,7 +31,7 @@ Owner: Danish. Status: implemented in `chess_analytics/gui.py` and `chess_analyt
 | Preprocess (2.1) | file dialogs for the raw file and the output file; "open the result when finished" | live "games read / kept" count, then the summary; the result is loaded for analysis |
 | Opening popularity (2.2) | read-only drop-down: All / bullet / blitz / rapid; min and max rating spinboxes that only accept digits (empty = no limit) | bar chart embedded in the window, with matplotlib's toolbar for zooming and saving a PNG |
 | Most improved (2.3) | read-only drop-down: bullet / blitz / rapid | table: rank, player, initial rating, final rating, improvement, games |
-| Similar players (2.4) | search box plus a list of the players **in the loaded data**; radio buttons for the metric | table: rank, player, distance, plus a caption explaining the metric |
+| Similar players (2.4) | search box plus a list of the players **in the loaded data**; radio buttons for the metric | table: rank, player, distance, games played, plus a caption explaining the metric |
 
 The data file is loaded **once** and shared by every analysis tab, so a user can run any number of analyses, and load another file, in one session.
 

@@ -28,18 +28,14 @@ from typing import Callable, Optional, Sequence
 
 import pandas as pd
 
-from .dataset import TIME_CONTROLS, GameFilter, load_games
+from .dataset import TIME_CONTROLS, GameFilter, load_games, resolve_player_name
 from .errors import ChessAppError
 from .improvement import format_improvement_table, most_improved
 from .openings import draw_popularity, format_popularity_table, opening_popularity
 from .preprocessing import preprocess
 
 # Section 2.4: Player similarity imports.
-from .similarity import (
-    most_similar,
-    time_format_distances,
-    black_opening_distances
-)
+from .similarity import METRICS, format_similarity_table, most_similar
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 
@@ -110,20 +106,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="show the 10 most similar players"
     )
 
-    # Section 2.4: Select only one similarity metric.
+    # Section 2.4: one flag per similarity metric, built from
+    # similarity.METRICS, so a new metric needs no change here.
     metrics = analysis.add_mutually_exclusive_group()
-
-    metrics.add_argument(
-        "--time-formats",
-        action="store_true",
-        help="compare players by time format preferences"
-    )
-
-    metrics.add_argument(
-        "--black-openings",
-        action="store_true",
-        help="compare players by favourite black openings"
-    )
+    for metric in METRICS.values():
+        metrics.add_argument(
+            f"--{metric.key}",
+            dest="similarity_metric",
+            action="store_const",
+            const=metric.key,
+            help=metric.help
+        )
 
     return parser
 
@@ -152,9 +145,10 @@ def _validate(args: argparse.Namespace) -> None:
             )
 
         # One similarity metric must be selected.
-        if not (args.time_formats or args.black_openings):
+        if args.similarity_metric is None:
             raise UsageError(
-                "choose --time-formats or --black-openings"
+                "choose a similarity metric: "
+                + " or ".join(f"--{key}" for key in METRICS)
             )
 
         # Similarity analysis uses all supported time formats.
@@ -164,7 +158,7 @@ def _validate(args: argparse.Namespace) -> None:
             )
 
     # Similarity metrics cannot be used without a selected player.
-    elif args.time_formats or args.black_openings:
+    elif args.similarity_metric is not None:
         raise UsageError(
             "similarity metrics require --players-similar-to"
         )
@@ -246,32 +240,23 @@ def run_similarity(
     Returns:
         Exit code indicating successful execution.
     """
-    # Select the requested similarity metric.
-    if args.time_formats:
-        metric = time_format_distances
-    else:
-        metric = black_opening_distances
+    # Look up the requested metric in the shared registry.
+    metric = METRICS[args.similarity_metric]
+
+    # Use the name as stored in the data (lookup is case-insensitive).
+    player = resolve_player_name(games, args.players_similar_to)
 
     # Calculate and rank the most similar players.
-    table = most_similar(
-        games, args.players_similar_to, metric
-    )
+    table = most_similar(games, player, metric.distances)
 
     # Display the results.
-    print(
-        f"Top {len(table)} players similar to "
-        f"{args.players_similar_to}\n"
-    )
-
-    # Handle cases where no matching players are available.
     if table.empty:
-        print("No matching players found.")
+        print(f"No other player can be compared with {player} by this metric.")
     else:
-        print(
-            table.to_string(
-                float_format=lambda value: f"{value:.2f}"
-            )
-        )
+        print(f"Top {len(table)} players similar to {player} ({metric.key})\n")
+        print(format_similarity_table(table))
+        print()
+        print(metric.explanation.format(player=player))
 
     return EXIT_OK
 

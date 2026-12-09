@@ -141,9 +141,9 @@ chess_analytics/
   preprocessing.py   (2.1)     unchanged
   openings.py        (2.2)     opening_popularity(), draw_popularity()  ← from opening_popularity.py
   improvement.py     (2.3)     most_improved() uses select_games() before player_games()
-  similarity.py      (2.4)     to come
+  similarity.py      (2.4)     most_similar(games, name, metric); METRICS registry shared by CLI and GUI
   cli.py                       one parser; ANALYSES registry with a handler and required columns
-  gui.py             (2.5)     to come; reuses GameFilter, draw_popularity, most_improved
+  gui.py             (2.5)     reuses GameFilter, draw_popularity, most_improved, most_similar
 ```
 
 ### 7.3 Interface changes

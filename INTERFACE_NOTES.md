@@ -1,13 +1,13 @@
 # CW2 shared interface: notes for teammates
 
 Taha's parts are **2.1 data preprocessing** and **2.3 most improved players**.
-This note explains what's already in place so you can build 2.2, 2.4 and 2.5 on top of it.
+This note explains the shared code that 2.2, 2.4 and 2.5 are built on, and how to extend it.
 
 ## Requirements
 
 * Python 3.10 or newer
-* `pip install pandas zstandard` (`zstandard` isn't needed on Python 3.14+, which has `compression.zstd` built in)
-* 2.2 also needs `matplotlib`, and the GUI needs `tkinter`, which ships with python.org installers.
+* `pip install -r requirements.txt` (pandas, matplotlib, and zstandard, which isn't needed on Python 3.14+ because it has `compression.zstd` built in)
+* The GUI needs `tkinter`, which ships with python.org installers.
 
 Run the tests with `python -m unittest discover tests`.
 
@@ -22,14 +22,14 @@ chess_analytics/
   dataset.py                preprocessed format + load_games() and helpers   <- start here
   openings.py               2.2: opening_popularity(games, GameFilter), draw_popularity(ax, result)
   improvement.py            2.3: most_improved(games, time_control, limit=10)
-  similarity.py             2.4: most_similar(games, name, metric)
+  similarity.py             2.4: most_similar(games, name, metric), METRICS registry
   cli.py                    argparse wiring, ANALYSES registry, error reporting
   gui.py                    2.5: tkinter GUI, started by cw2.py with no arguments
   gui_support.py            GUI helpers without tkinter: background tasks, rating fields, player search
 docs/
   DATA_CLEANING_LOG.md      cleaning rules + dated log of issues and fixes
 tests/
-  test_cw2.py               unit tests (20)
+  test_*.py                 unit tests (86 in 8 files; test_cw2.py holds the shared helpers)
   make_sample_data.py       generates lichess-style test PGN (.pgn or .pgn.zst)
 ```
 
@@ -82,7 +82,7 @@ In `chess_analytics/cli.py`:
 
 ## GUI
 
-`cw2.py` with no arguments imports `chess_analytics.gui` and calls its `main()`. To add a new analysis to the GUI, add a tab in `ChessAnalyticsApp.__init__`, run the analysis with `self._start_task(...)` (never directly in a button handler, so the window stays responsive), and show its result in the `on_done` callback. A new 2.4 similarity metric only needs an entry in `gui.SIMILARITY_METRICS`. See [docs/GUI_2.5.md](docs/GUI_2.5.md).
+`cw2.py` with no arguments imports `chess_analytics.gui` and calls its `main()`. To add a new analysis to the GUI, add a tab in `ChessAnalyticsApp.__init__`, run the analysis with `self._start_task(...)` (never directly in a button handler, so the window stays responsive), and show its result in the `on_done` callback. A new 2.4 similarity metric only needs its function and one `SimilarityMetric` entry in `similarity.METRICS`: the CLI flag and the GUI radio button are created from it. See [docs/GUI_2.5.md](docs/GUI_2.5.md).
 
 ## Design choices (for the report)
 
