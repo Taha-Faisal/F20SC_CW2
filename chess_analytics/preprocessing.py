@@ -21,6 +21,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Callable, Iterable, Optional, TextIO
 
 from .dataset import COLUMNS, TIME_CONTROLS, TIMESTAMP_FORMAT
@@ -265,22 +266,22 @@ def preprocess(
     if raw_path.resolve() == out_path.resolve():
         raise DataFileError("The output file must be different from the input file.")
 
-    with open_pgn(raw_path) as stream:
-        try:
-            output = _open_output(out_path)
-        except OSError as exc:
-            raise DataFileError(f"Cannot write {out_path}: {exc.strerror or exc}") from exc
-        with output:
-            writer = csv.writer(output)
-            writer.writerow(COLUMNS)
-            try:
+    try:
+        # Write to a temporary file before replacing the destination.
+        with TemporaryDirectory(dir=out_path.parent) as temp_dir:
+            temp_path = Path(temp_dir) / out_path.name
+            with open_pgn(raw_path) as stream, _open_output(temp_path) as output:
+                writer = csv.writer(output)
+                writer.writerow(COLUMNS)
                 stats = process_headers(iter_game_headers(stream, REQUIRED_TAGS), writer, progress_callback)
-            except OSError as exc:
-                raise DataFileError(f"Error writing {out_path}: {exc.strerror or exc}") from exc
 
-    if stats.games_read == 0:
-        out_path.unlink(missing_ok=True)
-        raise DataFileError(f"No PGN games found in {raw_path}; is it a lichess PGN file?")
+            if stats.games_read == 0:
+                raise DataFileError(f"No PGN games found in {raw_path}; is it a lichess PGN file?")
+
+            temp_path.replace(out_path)
+    except OSError as exc:
+        raise DataFileError(f"Error writing {out_path}: {exc.strerror or exc}") from exc
+
     return stats
 
 
