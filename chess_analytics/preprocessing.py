@@ -267,6 +267,8 @@ def preprocess(
         raise DataFileError("The output file must be different from the input file.")
 
     try:
+        # Create the output folder if needed, e.g. processed/ on a fresh clone.
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         # Write to a temporary file before replacing the destination.
         with TemporaryDirectory(dir=out_path.parent) as temp_dir:
             temp_path = Path(temp_dir) / out_path.name
