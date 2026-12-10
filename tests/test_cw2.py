@@ -152,8 +152,12 @@ class PreprocessTests(TempDirTestCase):
         with self.assertRaises(DataFileError):
             preprocess(bad_zstd, self.tmp / "out.csv")
         raw = self.write("raw.pgn", pgn_game("a", "b", 1, 1, 0, 0))
+        blocker = self.write("blocker", "a file, not a folder")
         with self.assertRaises(DataFileError):
-            preprocess(raw, self.tmp / "no_such_dir" / "out.csv")
+            preprocess(raw, blocker / "out.csv")
+        # A missing output folder is created rather than treated as an error.
+        preprocess(raw, self.tmp / "new_dir" / "out.csv")
+        self.assertTrue((self.tmp / "new_dir" / "out.csv").exists())
 
 
 class LoaderTests(TempDirTestCase):
